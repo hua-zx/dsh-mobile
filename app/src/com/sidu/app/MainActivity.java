@@ -1,8 +1,12 @@
 package com.sidu.app;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,16 +23,13 @@ import android.widget.FrameLayout;
 
 public class MainActivity extends Activity {
 
-    // 改成你自己的地址，说明看 README 的“配置”一节。
-    // ENTRY_URL：网关的固定入口（本机出门用的 Tailscale Funnel 域名）。
-    // LAN_HOST：电脑在家里的局域网 IP（在家时直连，快一些）。
     private static final String ENTRY_URL = "https://YOUR-NODE.YOUR-TAILNET.ts.net/go";
-    private static final String LAN_HOST = "192.168.1.100";
-    private static final String LAN_URL = "http://" + LAN_HOST + ":4010/go";
+    private static final String LAN_URL = "http://192.168.1.100:4010/go";
     private static final int REQ_FILE = 1001;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private SharedPreferences prefs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,10 +73,20 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                if (url != null && url.startsWith("http://192.168.")) {
+                    prefs.edit().putBoolean("lan_used", true).apply();
+                } else if (url != null && url.startsWith("https://")) {
+                    prefs.edit().putBoolean("lan_used", false).apply();
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, android.webkit.WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 if (request.isForMainFrame()
-                        && request.getUrl().toString().startsWith("http://" + LAN_HOST)) {
+                        && request.getUrl().toString().startsWith("http://192.168.")) {
+                    prefs.edit().putBoolean("lan_used", false).apply();
                     view.loadUrl(ENTRY_URL);
                 }
             }
@@ -98,33 +109,56 @@ public class MainActivity extends Activity {
             }
         });
 
-        // 在家里的 Wi-Fi 上直接走局域网，比绕 Funnel 快很多；不在家里就走 Funnel。
-        Thread probe = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean lan = false;
-                java.net.Socket sock = new java.net.Socket();
-                try {
-                    sock.connect(new java.net.InetSocketAddress(LAN_HOST, 4010), 700);
-                    lan = true;
-                } catch (Exception e) {
-                    lan = false;
-                } finally {
+        prefs = getSharedPreferences("sidu", MODE_PRIVATE);
+        // 先看现在连的是 Wi-Fi 还是流量。
+        // 流量：直接走 Funnel，不再等局域网探测。
+        // Wi-Fi：上次走局域网成功过就直接用；否则快速探一下（350ms）。
+        if (!isOnWifi()) {
+            prefs.edit().putBoolean("lan_used", false).apply();
+            webView.loadUrl(ENTRY_URL);
+        } else if (prefs.getBoolean("lan_used", false)) {
+            webView.loadUrl(LAN_URL);
+        } else {
+            Thread probe = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    boolean lan = false;
+                    java.net.Socket sock = new java.net.Socket();
                     try {
-                        sock.close();
+                        sock.connect(new java.net.InetSocketAddress("192.168.1.100", 4010), 350);
+                        lan = true;
                     } catch (Exception e) {
+                        lan = false;
+                    } finally {
+                        try {
+                            sock.close();
+                        } catch (Exception e) {
+                        }
                     }
+                    final String url = lan ? LAN_URL : ENTRY_URL;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            webView.loadUrl(url);
+                        }
+                    });
                 }
-                final String url = lan ? LAN_URL : ENTRY_URL;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        webView.loadUrl(url);
-                    }
-                });
-            }
-        });
-        probe.start();
+            });
+            probe.start();
+        }
+    }
+
+    private boolean isOnWifi() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            return caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override

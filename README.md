@@ -58,10 +58,12 @@ server/
 
 ### 1. 手机 App
 
-`MainActivity` 里只有一个 `WebView`。启动时先探一下局域网地址（700ms 的 TCP 连接试探）：
+`MainActivity` 里只有一个 `WebView`。启动时先看当前网络类型（`ConnectivityManager`）：
 
-- 连得上 → 用 `http://<LAN_HOST>:4010/go`（家里的 Wi-Fi，不走外网）
-- 连不上 → 用 `https://<你的节点>.ts.net/go`（Tailscale Funnel）
+- 流量 → 直接用 `https://<你的节点>.ts.net/go`（Tailscale Funnel），不做局域网探测；
+- Wi‑Fi → 如果上次走局域网成功过（`SharedPreferences` 里的 `lan_used`）就直接用
+  `http://<LAN_HOST>:4010/go`；否则做一次 350ms 的 TCP 连接试探，连得上才走局域网；
+- 局域网加载失败时自动回退到 Funnel 地址。
 
 `/go` 这个固定入口会在服务端读 `login-url.txt`（当前有效的带 token 的登录地址）然后 302 过去。DSH 校验 token 后 `Set-Cookie` 再跳回主页面。所以 token 变了（Host 重启）不用重新打包 App。
 
@@ -153,7 +155,7 @@ Windows 防火墙要允许入站 TCP 4010（局域网）、以及 Tailscale 自�
 
 ```java
 private static final String ENTRY_URL = "https://YOUR-NODE.YOUR-TAILNET.ts.net/go";
-private static final String LAN_HOST = "192.168.1.100";   // 电脑在家里的局域网 IP
+private static final String LAN_URL = "http://192.168.1.100:4010/go";   // 电脑在家里的局域网 IP
 ```
 
 然后：
