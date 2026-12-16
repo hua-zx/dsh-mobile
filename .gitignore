@@ -1,0 +1,28 @@
+# 凭据、登录地址、会话、日志：绝不能进仓库
+.credentials.yaml
+.anonymous-user-id
+login-url.txt
+latest-url.txt
+cookies.txt
+*.jar
+*.log
+sessions/
+storages/
+*.session.jsonl*
+
+# 构建产物
+dist/
+build/
+*.apk
+*.keystore
+*.jks
+*.dex
+*.class
+__pycache__/
+*.pyc
+
+# 系统 / 编辑器
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
